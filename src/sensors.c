@@ -7,6 +7,7 @@
 #include "esp_rom_sys.h"
 #include "esp_log.h"
 #include <string.h>
+#include "esp_timer.h"
 
 #ifndef ADC_ATTEN_DB_12
 #define ADC_ATTEN_DB_12 ADC_ATTEN_DB_11
@@ -28,11 +29,6 @@ static int wait_pin_level(gpio_num_t pin, int level, int timeout_us) {
 static esp_err_t dht11_read(float *temp_c, float *hum_pct) {
     uint8_t bytes[5] = {0};
 
-    gpio_set_direction(PIN_DHT11, GPIO_MODE_INPUT);
-    gpio_set_pull_mode(PIN_DHT11, GPIO_PULLUP_ONLY);
-    esp_rom_delay_us(5);
-    int idle_level = gpio_get_level(PIN_DHT11);
-
     gpio_set_direction(PIN_DHT11, GPIO_MODE_OUTPUT);
     gpio_set_level(PIN_DHT11, 0);
     vTaskDelay(pdMS_TO_TICKS(20));
@@ -42,36 +38,26 @@ static esp_err_t dht11_read(float *temp_c, float *hum_pct) {
     gpio_set_pull_mode(PIN_DHT11, GPIO_PULLUP_ONLY);
     esp_rom_delay_us(15);
 
-    if (wait_pin_level(PIN_DHT11, 0, 120) < 0) {
+    if (wait_pin_level(PIN_DHT11, 0, 120) < 0 ||
+        wait_pin_level(PIN_DHT11, 1, 120) < 0 ||
+        wait_pin_level(PIN_DHT11, 0, 120) < 0) {
         portEXIT_CRITICAL(&s_dht_mux);
-        ESP_LOGW(TAG, "DHT11 stage 1 timeout (idle=%d, line stayed HIGH)", idle_level);
-        return ESP_ERR_TIMEOUT;
-    }
-    if (wait_pin_level(PIN_DHT11, 1, 120) < 0) {
-        portEXIT_CRITICAL(&s_dht_mux);
-        ESP_LOGW(TAG, "DHT11 stage 2 timeout (stuck LOW)");
-        return ESP_ERR_TIMEOUT;
-    }
-    if (wait_pin_level(PIN_DHT11, 0, 120) < 0) {
-        portEXIT_CRITICAL(&s_dht_mux);
-        ESP_LOGW(TAG, "DHT11 stage 3 timeout (stuck HIGH)");
         return ESP_ERR_TIMEOUT;
     }
 
     for (int i = 0; i < 40; i++) {
         if (wait_pin_level(PIN_DHT11, 1, 100) < 0) {
             portEXIT_CRITICAL(&s_dht_mux);
-            ESP_LOGW(TAG, "DHT11 bit %d low-phase timeout", i);
             return ESP_ERR_TIMEOUT;
         }
-        int high_us = wait_pin_level(PIN_DHT11, 0, 120);
-        if (high_us < 0) {
+        int64_t t_start = esp_timer_get_time();
+        if (wait_pin_level(PIN_DHT11, 0, 120) < 0) {
             portEXIT_CRITICAL(&s_dht_mux);
-            ESP_LOGW(TAG, "DHT11 bit %d high-phase timeout", i);
             return ESP_ERR_TIMEOUT;
         }
+        int64_t high_us = esp_timer_get_time() - t_start;
         bytes[i / 8] <<= 1;
-        if (high_us > 40) {
+        if (high_us > 48) {
             bytes[i / 8] |= 1;
         }
     }
@@ -84,7 +70,9 @@ static esp_err_t dht11_read(float *temp_c, float *hum_pct) {
 
     float h = bytes[0] + (bytes[1] * 0.1f);
     float t = bytes[2] + (bytes[3] * 0.1f);
-    if (h < 5.0f || h > 100.0f || t < -10.0f || t > 60.0f) {
+    if (h < 5.0f || h > 100.0f || t < -10.0f || t > 80.0f) {
+        ESP_LOGW(TAG, "Raw DHT11 bytes: %02X %02X %02X %02X %02X",
+                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
