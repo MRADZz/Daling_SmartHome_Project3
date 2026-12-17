@@ -1,4 +1,4 @@
-# Daling_SmartHome_Project3
+# SmartHome_Project3
 
 3-room ESP32 smart home monitor (Living Room, Bedroom, Kitchen) built for BCA152. Each ESP32 reads temperature, humidity, motion, light, and Wi-Fi RSSI, sends it to InfluxDB v2, and plots it in Grafana. The Living Room board also drives an SG90 servo door lock over MQTT.
 
